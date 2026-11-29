@@ -11,7 +11,7 @@ import { ROLES, findActiveNavKey, getNavItems, hasAnyPermission } from '../const
 import { useDispatch, useSelector } from 'react-redux'
 import { fetchMe, logout, refreshSession, selectCurrentUser, selectSessionStatus } from '../store/slices/sessionSlice'
 import { PERMS } from '../constants/permissions'
-import { selectApprovalCount, selectPendingPaymentCount } from '../store/slices/notificationsSlice'
+import { selectApprovalCount, selectBudgetApprovalCount, selectIncomeCheckCount, selectPendingPaymentCount } from '../store/slices/notificationsSlice'
 import useNotificationStream from '../hooks/useNotificationStream'
 import { formatDate } from '../utils/format'
 
@@ -62,15 +62,25 @@ function AppLayout() {
   const hasApprovalMenu = baseNavItems.some((i) => i.key === 'approval')
   // Số chờ thực chi chỉ hiện cho người được thực chi (kế toán); người chỉ có quyền xem không cần nhắc
   const canExecutePayment = baseNavItems.some((i) => i.key === 'payment') && hasAnyPermission(user.permissions, [PERMS.PAYMENT_EXECUTE])
+  const canConfirmIncome = baseNavItems.some((i) => i.key === 'income') && hasAnyPermission(user.permissions, [PERMS.INCOME_CONFIRM])
   const approvalCount = useSelector(selectApprovalCount)
+  const incomeCheckCount = useSelector(selectIncomeCheckCount)
+  const canApproveBudget = baseNavItems.some((i) => i.key === 'budget') && hasAnyPermission(user.permissions, [PERMS.APPROVAL_FINAL])
+  const budgetApprovalCount = useSelector(selectBudgetApprovalCount)
   const pendingPaymentCount = useSelector(selectPendingPaymentCount)
 
   // Số trên menu do server đẩy qua SSE ngay khi có thay đổi (gửi duyệt, duyệt từng cấp, gửi lệnh chi...), không hỏi định kỳ.
   // - Phê duyệt: hồ sơ đang chờ chính người này quyết định (kể cả theo ủy quyền).
   // - Thanh toán: hồ sơ lãnh đạo đã duyệt cuối, chờ kế toán gửi lệnh chi.
-  useNotificationStream(hasApprovalMenu || canExecutePayment)
+  // - Quản lý thu: khoản thu chờ kế toán kiểm tra.
+  useNotificationStream(hasApprovalMenu || canExecutePayment || canConfirmIncome || canApproveBudget)
 
-  const MENU_BADGES = { approval: approvalCount, payment: canExecutePayment ? pendingPaymentCount : 0 }
+  const MENU_BADGES = {
+    approval: approvalCount,
+    payment: canExecutePayment ? pendingPaymentCount : 0,
+    income: canConfirmIncome ? incomeCheckCount : 0,
+    budget: canApproveBudget ? budgetApprovalCount : 0,
+  }
   const navItems = baseNavItems.map((item) => (MENU_BADGES[item.key] ? { ...item, badge: MENU_BADGES[item.key] } : item))
   const activeKey = findActiveNavKey(navItems, pathname)
 

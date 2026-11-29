@@ -50,3 +50,19 @@ export const API_PAYMENTS = `${APP_API_BASE}/payments`
 // Thông báo thời gian thực (server/src/notifications)
 // EventSource `${API_NOTIFICATIONS}/stream` (sự kiện `counts`: { approvals, payments }); GET `${API_NOTIFICATIONS}/counts`
 export const API_NOTIFICATIONS = `${APP_API_BASE}/notifications`
+
+// API khoản thu (server/src/incomes)
+// GET `${API_INCOMES}/form-options`, `/stats`; GET danh sách; POST tạo nháp, POST `/submit` tạo + gửi; GET / PATCH `/:id`;
+// POST `/:id/submit`, `/:id/cancel`, `/:id/check` (kế toán kiểm tra), `/:id/receipts` (ghi nhận đợt thu, multipart);
+// POST / GET / DELETE `/:id/attachments[/:attachmentId]` chứng từ
+export const API_INCOMES = `${APP_API_BASE}/incomes`
+
+// API ngân sách (server/src/budgets)
+// GET / POST `${API_BUDGET_PERIODS}`, PATCH `/:id`; GET `${API_BUDGETS}/overview`, `${API_BUDGETS}/departments/:id|mine`
+// GET `${API_BUDGET_ALLOCATIONS}/workspace`; POST tạo nháp, POST `/submit`; POST `/:id/withdraw`, `/:id/decide`; DELETE `/:id`
+export const API_BUDGET_PERIODS = `${APP_API_BASE}/budget-periods`
+export const API_BUDGETS = `${APP_API_BASE}/budgets`
+export const API_BUDGET_ALLOCATIONS = `${APP_API_BASE}/budget-allocations`
+
+// API tổng quan theo vai trò (server/src/dashboard): GET `${API_DASHBOARD}/employee|department|accountant|executive?month=YYYY-MM`
+export const API_DASHBOARD = `${APP_API_BASE}/dashboard`

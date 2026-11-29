@@ -51,6 +51,7 @@ const router = createBrowserRouter([
               { index: true, lazy: page(() => import('./pages/IncomeListPage')) },
               { path: 'new', handle: { crumb: 'Đề nghị ghi nhận thu', permissions: [PERMS.INCOME_CREATE] }, lazy: page(() => import('./pages/CreateIncomePage')) },
               { path: ':id', handle: { crumb: (match) => match.params.id }, lazy: page(() => import('./pages/IncomeDetailPage')) },
+              { path: ':id/edit', handle: { crumb: 'Chỉnh sửa', permissions: [PERMS.INCOME_MENU] }, lazy: page(() => import('./pages/CreateIncomePage')) },
             ],
           },
           {
@@ -80,7 +81,7 @@ const router = createBrowserRouter([
               { index: true, lazy: page(() => import('./pages/budgets/BudgetsPage')) },
               {
                 path: 'allocation',
-                handle: { crumb: 'Phân bổ ngân sách', permissions: [PERMS.BUDGET_ALLOCATE] },
+                handle: { crumb: 'Phân bổ ngân sách', permissions: [PERMS.BUDGET_ALLOCATE, PERMS.APPROVAL_FINAL] },
                 lazy: page(() => import('./pages/budgets/BudgetAllocationPage')),
               },
               { path: ':departmentId', handle: { crumb: 'Chi tiết phòng ban' }, lazy: page(() => import('./pages/budgets/BudgetsPage')) },

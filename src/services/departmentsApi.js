@@ -33,7 +33,7 @@ const departmentsApi = {
 
   /** GET /settings — data: Settings */
   getSettings: () => axiosInstance.get(API_SETTINGS),
-  /** PUT /settings — { currency?, budgetWarningThreshold?, notificationChannel? } */
+  /** PUT /settings — { currency?, budgetWarningThreshold?, notificationChannel?, openingBalance? } */
   updateSettings: (body) => axiosInstance.put(API_SETTINGS, body),
 }
 

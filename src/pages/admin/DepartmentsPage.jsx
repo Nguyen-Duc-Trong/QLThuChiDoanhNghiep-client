@@ -123,7 +123,7 @@ export default function DepartmentsPage() {
   const [savingConfig, setSavingConfig] = useState(false)
 
   const delegationForm = useForm({ defaultValues: emptyDelegation(), resolver: validationResolver(validateDelegation) })
-  const configForm = useForm({ defaultValues: { currency: 'VND', budgetWarningThreshold: 80, notificationChannel: '' }, resolver: validationResolver(validateConfig) })
+  const configForm = useForm({ defaultValues: { currency: 'VND', budgetWarningThreshold: 80, notificationChannel: '', openingBalance: 0 }, resolver: validationResolver(validateConfig) })
 
   const isNew = selectedId === NEW
   // Chưa chọn (lần đầu tải / vừa xóa / hủy thêm mới) → phòng đầu tiên
@@ -164,6 +164,7 @@ export default function DepartmentsPage() {
       currency: settings.currency,
       budgetWarningThreshold: settings.budgetWarningThreshold,
       notificationChannel: settings.notificationChannel,
+      openingBalance: settings.openingBalance ?? 0,
     })
   }, [settings, configForm])
 
@@ -253,7 +254,11 @@ export default function DepartmentsPage() {
     setSavingConfig(true)
     try {
       await dispatch(
-        updateSettings({ ...values, budgetWarningThreshold: Number(values.budgetWarningThreshold) }),
+        updateSettings({
+          ...values,
+          budgetWarningThreshold: Number(values.budgetWarningThreshold),
+          openingBalance: Number(values.openingBalance) || 0,
+        }),
       ).unwrap()
       if (missingApprover.length > 0) {
         showToast(`Đã lưu cấu hình. Cảnh báo: ${missingApprover.map((d) => d.name).join(', ')} chưa đủ người duyệt`, 'warning')
@@ -433,6 +438,11 @@ export default function DepartmentsPage() {
                   slotProps={{ htmlInput: { min: 50, max: 100 } }}
                 />
                 <CustomSelect name="notificationChannel" label="Kênh thông báo" options={settings?.notificationChannels ?? []} />
+                <CustomMoneyInput
+                  name="openingBalance"
+                  label="Số dư tiền đầu kỳ (VND)"
+                  helperText="Tổng tiền các quỹ / tài khoản khi bắt đầu dùng hệ thống. Số dư = đầu kỳ + thực thu − thực chi"
+                />
               </FormGrid>
               {missingApprover.length > 0 && (
                 <AppAlert tone="warning" title="Có phòng ban chưa đủ người duyệt" sx={{ mt: 2.5 }}>

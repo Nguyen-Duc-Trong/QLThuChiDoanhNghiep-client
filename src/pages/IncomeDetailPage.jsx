@@ -1,20 +1,23 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useForm } from 'react-hook-form'
+import { useDispatch, useSelector } from 'react-redux'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
+import Link from '@mui/material/Link'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
-import { Download, Plus } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import {
+  AppAlert,
   AttachmentItem,
   ConfirmDialog,
   CustomFileUpload,
   CustomForm,
   CustomInput,
   CustomMoneyInput,
-  CustomSelect,
   DataTable,
+  DecisionDialog,
   DescriptionList,
   EmptyState,
   FormGrid,
@@ -23,138 +26,237 @@ import {
   StatCard,
   StatGrid,
   StatusBadge,
+  TOAST_OPTIONS,
   useToast,
 } from '../components'
-import { BANK_REFERENCES, INCOMES, INCOME_DETAIL } from '../mocks/income'
+import {
+  addIncomeReceipt,
+  cancelIncome,
+  checkIncome,
+  fetchIncomeDetail,
+  selectIncomeActing,
+  selectIncomeDetail,
+  selectIncomeDetailError,
+} from '../store/slices/incomesSlice'
 import { colors } from '../theme/tokens'
-import { formatDate, formatMoney } from '../utils/format'
+import { formatDate, formatDateTime, formatMoney } from '../utils/format'
+import { INCOME_FILE_ACCEPT, formatFileSize, incomeFileError, openIncomeAttachment } from '../utils/incomeFiles'
 import validationResolver from '../utils/validationResolver'
-import Can from '../components/common/Can'
-import { PERMS } from '../constants/permissions'
 
-// Màn 07 · Chi tiết khoản thu, kế toán ghi nhận từng đợt thực thu.
-const TODAY = '2026-10-22'
-const EMPTY_RECEIPT = { amount: null, date: TODAY, reference: '', files: [] }
+// Màn 07 · Chi tiết khoản thu: kế toán kiểm tra hồ sơ, ghi nhận từng đợt thực thu (kèm sao kê / phiếu thu).
+const today = () => new Date().toLocaleDateString('sv-SE')
+const emptyReceipt = () => ({ amount: null, date: today(), reference: '', note: '', files: [] })
+const DECISION = { approve: 'DAT', changes: 'BO_SUNG', reject: 'HUY' }
 
-// context: { remaining, receipts } — truyền qua useForm({ context }) vì thay đổi sau mỗi đợt thu.
-function validateReceipt(values, { remaining, receipts }) {
+// context: { remaining, references } — truyền qua useForm({ context }) vì đổi sau mỗi đợt thu.
+function validateReceipt(values, { remaining, references }) {
   const errors = {}
+  const reference = values.reference?.trim().toUpperCase()
   if (!values.amount) errors.amount = 'Nhập số tiền nhận.'
   else if (values.amount > remaining) errors.amount = `Không vượt quá ${formatMoney(remaining)} còn phải thu.`
   if (!values.date) errors.date = 'Chọn ngày nhận.'
-  if (!values.reference) errors.reference = 'Chọn mã giao dịch ngân hàng.'
-  else if (receipts.some((r) => r.id === values.reference)) errors.reference = 'Mã giao dịch đã được ghi nhận.'
+  else if (values.date > today()) errors.date = 'Ngày nhận không được ở tương lai.'
+  if (!reference) errors.reference = 'Nhập mã giao dịch ngân hàng / số phiếu thu.'
+  else if (!/^[A-Z0-9][A-Z0-9._/-]{2,49}$/.test(reference)) errors.reference = '3–50 ký tự chữ, số, dấu - _ . /'
+  else if (references.includes(reference)) errors.reference = 'Mã giao dịch đã được ghi nhận.'
   if (values.files.length === 0) errors.files = 'Đính kèm sao kê / phiếu thu.'
+  else if (incomeFileError(values.files[0])) errors.files = incomeFileError(values.files[0])
   return errors
 }
 
-function findIncome(id) {
-  if (id === INCOME_DETAIL.id) return INCOME_DETAIL
-  const row = INCOMES.find((r) => r.id === id)
-  if (!row) return null
-  return {
-    id: row.id,
-    title: row.title,
-    customer: row.customer,
-    department: row.department,
-    source: '—',
-    requester: '—',
-    account: row.account,
-    dueDate: row.dueDate,
-    total: row.expected,
-    receipts: row.received ? [{ id: `${row.id}-01`, date: row.dueDate, amount: row.received, confirmedBy: 'Lê Thu Hà', matched: true }] : [],
-    attachments: [],
-    history: [],
-  }
-}
-
-const RECEIPT_COLUMNS = [
-  { key: 'id', header: 'Ngày / Mã giao dịch', render: (r) => `${formatDate(r.date)} · ${r.id}` },
-  { key: 'amount', header: 'Số tiền VND', align: 'right', width: 140, render: (r) => formatMoney(r.amount, { unit: false }) },
-  { key: 'confirmedBy', header: 'Người xác nhận', width: 140 },
-  {
-    key: 'matched',
-    header: 'Đối soát',
-    width: 110,
-    render: (r) => (r.matched ? <StatusBadge label="Khớp" tone="success" /> : <StatusBadge label="Chưa đối soát" tone="warning" />),
-  },
-]
+const errorMessage = (error, fallback) => (error?.errors?.length ? error.errors.join(' · ') : error?.message || fallback)
 
 export default function IncomeDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
+  const dispatch = useDispatch()
   const showToast = useToast()
-  const income = findIncome(id)
+  const loaded = useSelector(selectIncomeDetail)
+  const loadError = useSelector(selectIncomeDetailError)
+  const acting = useSelector(selectIncomeActing)
+  const income = loaded && (loaded.code === id.toUpperCase() || loaded.id === id) ? loaded : null
 
-  const [receipts, setReceipts] = useState(income?.receipts ?? [])
-  const [history, setHistory] = useState(income?.history ?? [])
   const [pending, setPending] = useState(null) // đợt thu đã hợp lệ, chờ xác nhận trong dialog
+  const [decision, setDecision] = useState(null) // 'approve' | 'changes' | 'reject'
+  const [cancelOpen, setCancelOpen] = useState(false)
 
-  const received = receipts.reduce((sum, r) => sum + r.amount, 0)
-  const remaining = (income?.total ?? 0) - received
+  const remaining = income?.remainingAmount ?? 0
   const methods = useForm({
-    defaultValues: EMPTY_RECEIPT,
+    defaultValues: emptyReceipt(),
     resolver: validationResolver(validateReceipt),
-    context: { remaining, receipts },
+    context: { remaining, references: income?.receipts.map((r) => r.bankReference) ?? [] },
   })
 
+  useEffect(() => {
+    dispatch(fetchIncomeDetail(id))
+  }, [dispatch, id])
+
+  const showError = (error, fallback) => showToast(errorMessage(error, fallback), 'error', TOAST_OPTIONS.fromError(error))
+  // Hồ sơ đã đổi ở nơi khác (409) → tải lại để thấy trạng thái mới
+  const refreshOnConflict = (error) => {
+    if (error?.response?.status === 409) dispatch(fetchIncomeDetail(id))
+  }
+
   if (!income) {
-    return (
+    return loadError ? (
       <EmptyState
         variant="no-results"
         title={`Không tìm thấy khoản thu ${id}`}
-        description="Khoản thu không tồn tại hoặc bạn không có quyền xem."
+        description={loadError.message || 'Khoản thu không tồn tại hoặc bạn không có quyền xem.'}
         action={<Button variant="outlined" onClick={() => navigate('/income')}>Về danh sách khoản thu</Button>}
       />
+    ) : (
+      <EmptyState variant="loading" />
     )
   }
 
-  const status = remaining <= 0 ? 'DA_THU' : received > 0 ? 'THU_MOT_PHAN' : 'CHO_THU'
+  const openFile = (attachment) =>
+    openIncomeAttachment(income.id, attachment.id).catch((error) => showError(error, 'Không mở được chứng từ'))
 
-  const confirmReceipt = () => {
-    setReceipts((prev) => [...prev, { id: pending.reference, date: pending.date, amount: pending.amount, confirmedBy: 'Lê Thu Hà', matched: true }])
-    setHistory((prev) => [{ at: `${formatDate(pending.date).slice(0, 5)}, 09:30`, text: `Lê Thu Hà xác nhận ${formatMoney(pending.amount)}.` }, ...prev])
-    showToast(`Đã ghi nhận ${formatMoney(pending.amount)} cho ${income.id}`, 'success')
+  const confirmReceipt = async () => {
+    const values = pending
     setPending(null)
-    methods.reset(EMPTY_RECEIPT)
+    try {
+      await dispatch(
+        addIncomeReceipt({
+          id: income.id,
+          amount: values.amount,
+          receivedDate: values.date,
+          bankReference: values.reference.trim().toUpperCase(),
+          note: values.note?.trim(),
+          file: values.files[0].file,
+        }),
+      ).unwrap()
+      showToast(`Đã ghi nhận ${formatMoney(values.amount)} cho ${income.code}`, 'success')
+      methods.reset(emptyReceipt())
+    } catch (error) {
+      showError(error, 'Ghi nhận đợt thu thất bại')
+      refreshOnConflict(error)
+    }
   }
+
+  const confirmDecision = async ({ type, reason, fields }) => {
+    setDecision(null)
+    const note = [reason, ...fields.map((f) => `- ${f}`)].filter(Boolean).join('\n')
+    try {
+      const result = await dispatch(checkIncome({ id: income.id, decision: DECISION[type], note: note || undefined })).unwrap()
+      showToast(
+        {
+          DAT: `${result.code} đạt kiểm tra, chuyển Chờ thu`,
+          BO_SUNG: `Đã yêu cầu bổ sung ${result.code}`,
+          HUY: `Đã hủy ${result.code}`,
+        }[DECISION[type]],
+        DECISION[type] === 'HUY' ? 'info' : 'success',
+      )
+    } catch (error) {
+      showError(error, 'Lưu kết quả kiểm tra thất bại')
+      refreshOnConflict(error)
+    }
+  }
+
+  const confirmCancel = async () => {
+    setCancelOpen(false)
+    try {
+      await dispatch(cancelIncome(income.id)).unwrap()
+      showToast(`Đã hủy ${income.code}`, 'info')
+    } catch (error) {
+      showError(error, 'Hủy khoản thu thất bại')
+      refreshOnConflict(error)
+    }
+  }
+
+  const showDueBadge = ['CHO_THU', 'THU_MOT_PHAN'].includes(income.status) && income.dueDate
+  const receiptColumns = [
+    { key: 'ref', header: 'Ngày / Mã giao dịch', render: (r) => `${formatDate(r.receivedDate)} · ${r.bankReference}` },
+    { key: 'amount', header: 'Số tiền VND', align: 'right', width: 140, render: (r) => formatMoney(r.amount, { unit: false }) },
+    { key: 'confirmedByName', header: 'Người xác nhận', width: 150, render: (r) => r.confirmedByName ?? '—' },
+    {
+      key: 'proof',
+      header: 'Chứng từ',
+      width: 120,
+      render: (r) =>
+        r.attachment ? (
+          <Link component="button" underline="hover" sx={{ fontSize: 13, fontWeight: 600 }} onClick={() => openFile(r.attachment)}>
+            Xem sao kê
+          </Link>
+        ) : (
+          '—'
+        ),
+    },
+  ]
 
   return (
     <>
       <PageHeader
         eyebrow="07 / KẾ TOÁN"
-        title={`${income.id} · ${income.title}`}
-        description={[income.contract && `Hợp đồng ${income.contract}`, 'Đã kiểm tra hồ sơ', `Hạn thu ${formatDate(income.dueDate)}`].filter(Boolean).join(' · ')}
+        title={`${income.code} · ${income.title || '(Chưa nhập nội dung)'}`}
+        description={[
+          income.contractNumber && `Hợp đồng ${income.contractNumber}`,
+          income.checkedAt && `Đã kiểm tra hồ sơ ${formatDate(income.checkedAt)}`,
+          income.dueDate && `Hạn thu ${formatDate(income.dueDate)}`,
+        ]
+          .filter(Boolean)
+          .join(' · ')}
         actions={
           <>
-            <Button variant="outlined" startIcon={<Download size={16} />} onClick={() => showToast('Đang tải chứng từ khoản thu...', 'info')}>
-              Tải chứng từ
-            </Button>
-            <Can permission={PERMS.INCOME_CONFIRM}>
+            <Button variant="outlined" onClick={() => navigate('/income')}>Về danh sách</Button>
+            {income.canCancel && (
+              <Button variant="outlined" color="error" onClick={() => setCancelOpen(true)} disabled={acting}>
+                Hủy khoản thu
+              </Button>
+            )}
+            {income.canEdit && (
+              <Button variant="contained" startIcon={<Pencil size={16} />} onClick={() => navigate(`/income/${income.code}/edit`)}>
+                {income.status === 'CAN_BO_SUNG' ? 'Bổ sung và gửi lại' : 'Tiếp tục sửa'}
+              </Button>
+            )}
+            {income.canRecordReceipt && (
               <Button
                 variant="contained"
                 startIcon={<Plus size={16} />}
-                disabled={remaining <= 0}
                 onClick={() => document.getElementById('receipt-form')?.scrollIntoView({ behavior: 'smooth' })}
               >
                 Ghi nhận đợt thu
               </Button>
-            </Can>
+            )}
           </>
         }
         tags={
           <>
-            <StatusBadge status={status} />
-            <StatusBadge label={income.dueDate >= TODAY ? 'Chưa đến hạn' : 'Quá hạn'} tone={income.dueDate >= TODAY ? 'neutral' : 'danger'} />
-            {receipts.length > 0 && <StatusBadge label={`Đã đối soát ${receipts.length}/${receipts.length} đợt`} tone="success" />}
+            <StatusBadge status={income.status} label={income.statusLabel} />
+            {showDueBadge && (
+              <StatusBadge label={income.overdue ? 'Quá hạn' : 'Chưa đến hạn'} tone={income.overdue ? 'danger' : 'neutral'} />
+            )}
+            {income.version > 1 && <StatusBadge label={`Phiên bản v${income.version}`} tone="neutral" />}
           </>
         }
       />
 
+      {income.blockedReason && (
+        <AppAlert tone="warning" title="Không tự xử lý khoản thu của mình" sx={{ mb: 3 }}>
+          {income.blockedReason}
+        </AppAlert>
+      )}
+      {income.changeRequest && (
+        <AppAlert tone="warning" title={`Kế toán yêu cầu bổ sung · ${income.changeRequest.actorName ?? ''}`} sx={{ mb: 3 }}>
+          <Box component="span" sx={{ whiteSpace: 'pre-line' }}>{income.changeRequest.note}</Box>
+        </AppAlert>
+      )}
+
       <StatGrid columns={3}>
-        <StatCard label="Tổng phải thu" value={formatMoney(income.total, { unit: false })} caption="VND · Theo hợp đồng" />
-        <StatCard label="Đã thực nhận" value={formatMoney(received, { unit: false })} tone="success" caption={`VND · ${receipts.length} đợt đã xác nhận`} />
-        <StatCard label="Còn phải thu" value={formatMoney(remaining, { unit: false })} tone="warning" caption={`VND · Hạn ${formatDate(income.dueDate)}`} />
+        <StatCard label="Tổng phải thu" value={formatMoney(income.expectedAmount ?? 0, { unit: false })} caption="VND · Theo đề nghị" />
+        <StatCard
+          label="Đã thực nhận"
+          value={formatMoney(income.receivedAmount, { unit: false })}
+          tone="success"
+          caption={`VND · ${income.receipts.length} đợt đã xác nhận`}
+        />
+        <StatCard
+          label="Còn phải thu"
+          value={formatMoney(remaining, { unit: false })}
+          tone="warning"
+          caption={income.dueDate ? `VND · Hạn ${formatDate(income.dueDate)}` : 'VND'}
+        />
       </StatGrid>
 
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'minmax(0, 1fr) 384px' }, gap: 3, alignItems: 'start' }}>
@@ -163,32 +265,52 @@ export default function IncomeDetailPage() {
             <DescriptionList
               columns={3}
               items={[
-                { label: 'Khách hàng', value: income.customer },
-                { label: 'Phòng phụ trách', value: income.department },
-                { label: 'Nguồn thu', value: income.source },
-                { label: 'Người đề nghị', value: income.requester },
-                { label: 'Tài khoản nhận', value: income.account },
-                { label: 'Ngày dự kiến / Đến hạn', value: `${formatDate(income.expectedDate)} / ${formatDate(income.dueDate)}` },
+                { label: 'Đối tượng nộp', value: income.payerName || '—' },
+                { label: 'Phòng phụ trách', value: income.departmentName || '—' },
+                { label: 'Nguồn thu', value: income.categoryName || '—' },
+                { label: 'Người đề nghị', value: income.requesterName || '—' },
+                { label: 'Tài khoản nhận', value: income.receivingAccount || '—' },
+                {
+                  label: 'Ngày dự kiến / Đến hạn',
+                  value: `${income.expectedDate ? formatDate(income.expectedDate) : '—'} / ${income.dueDate ? formatDate(income.dueDate) : '—'}`,
+                },
+                { label: 'Kế toán kiểm tra', value: income.checkedByName ? `${income.checkedByName} · ${formatDateTime(income.checkedAt)}` : '—' },
+                { label: 'Ghi chú', value: income.note || '—' },
               ]}
             />
           </SectionCard>
 
+          {income.canCheck && (
+            <SectionCard title="Kiểm tra hồ sơ" subtitle="Đạt: chuyển Chờ thu · Bổ sung: trả người tạo sửa · Hủy: không theo dõi khoản thu này">
+              <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexWrap: 'wrap' }}>
+                <Button variant="contained" onClick={() => setDecision('approve')} disabled={acting}>Đạt · Chuyển chờ thu</Button>
+                <Button variant="outlined" onClick={() => setDecision('changes')} disabled={acting}>Yêu cầu bổ sung</Button>
+                <Button variant="outlined" color="error" onClick={() => setDecision('reject')} disabled={acting}>Hủy khoản thu</Button>
+              </Stack>
+            </SectionCard>
+          )}
+
           <SectionCard title="Các đợt thực thu" subtitle="Giao dịch chỉ tăng thực nhận sau khi kế toán xác nhận">
             <DataTable
-              columns={RECEIPT_COLUMNS}
-              rows={receipts}
+              columns={receiptColumns}
+              rows={income.receipts}
               minWidth={560}
               emptyState={<EmptyState compact title="Chưa có đợt thu" description="Ghi nhận đợt đầu tiên khi tiền về tài khoản." />}
             />
           </SectionCard>
 
-          <SectionCard title="Chứng từ thu">
+          <SectionCard title="Chứng từ hồ sơ">
             {income.attachments.length === 0 ? (
               <EmptyState compact title="Chưa có chứng từ" description="Khoản thu này chưa đính kèm tệp nào." />
             ) : (
               <Stack spacing={1.25}>
                 {income.attachments.map((file) => (
-                  <AttachmentItem key={file.name} name={file.name} meta={file.meta} onDownload={() => showToast(`Đang tải ${file.name}`, 'info')} />
+                  <AttachmentItem
+                    key={file.id}
+                    name={file.fileName}
+                    meta={`${formatFileSize(file.size)} · ${file.uploadedByName ?? '—'} · ${formatDateTime(file.createdAt)}`}
+                    onDownload={() => openFile(file)}
+                  />
                 ))}
               </Stack>
             )}
@@ -196,51 +318,60 @@ export default function IncomeDetailPage() {
         </Stack>
 
         <Stack spacing={3}>
-          <Can permission={PERMS.INCOME_CONFIRM}>
-          <SectionCard title="Ghi nhận đợt thu mới" subtitle="Quyền xác nhận thực thu · Chưa ghi sổ">
-            <CustomForm id="receipt-form" methods={methods} onSubmit={(values) => setPending(values)}>
-              <Stack spacing={2}>
-                <CustomMoneyInput
-                  name="amount"
-                  label="Số tiền nhận (VND)"
-                  required
-                  placeholder={formatMoney(remaining, { unit: false })}
-                  helperText={`Không vượt quá ${formatMoney(remaining)} còn phải thu.`}
-                  disabled={remaining <= 0}
-                />
-                <FormGrid>
-                  <CustomInput name="date" label="Ngày nhận" required type="date" />
-                  <CustomSelect name="reference" label="Mã ngân hàng" required options={BANK_REFERENCES} placeholder="Chọn / nhập mã" />
-                </FormGrid>
-                <CustomFileUpload
-                  name="files"
-                  label="Chứng từ giao dịch"
-                  required
-                  placeholder="+ Đính kèm sao kê / phiếu thu"
-                  showButton={false}
-                  multiple={false}
-                  accept=".pdf,.jpg,.jpeg,.png"
-                />
-                <Button type="submit" variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={remaining <= 0}>
-                  Xác nhận thực thu
-                </Button>
-                <Typography variant="caption" component="p">
-                  Kiểm tra trùng mã giao dịch, số tiền và tài khoản trước khi ghi sổ. Tiền chưa xác nhận không được cộng thực nhận.
-                </Typography>
-              </Stack>
-            </CustomForm>
-          </SectionCard>
-          </Can>
+          {income.canRecordReceipt && (
+            <SectionCard title="Ghi nhận đợt thu mới" subtitle="Quyền xác nhận thực thu">
+              <CustomForm id="receipt-form" methods={methods} onSubmit={(values) => setPending(values)}>
+                <Stack spacing={2}>
+                  <CustomMoneyInput
+                    name="amount"
+                    label="Số tiền nhận (VND)"
+                    required
+                    placeholder={formatMoney(remaining, { unit: false })}
+                    helperText={`Không vượt quá ${formatMoney(remaining)} còn phải thu.`}
+                  />
+                  <FormGrid>
+                    <CustomInput name="date" label="Ngày nhận" required type="date" />
+                    <CustomInput name="reference" label="Mã giao dịch / số phiếu" required placeholder="VD: VCB-2210-5532" />
+                  </FormGrid>
+                  <CustomInput name="note" label="Ghi chú" />
+                  <CustomFileUpload
+                    name="files"
+                    label="Chứng từ giao dịch"
+                    required
+                    placeholder="+ Đính kèm sao kê / phiếu thu"
+                    showButton={false}
+                    multiple={false}
+                    accept={INCOME_FILE_ACCEPT}
+                  />
+                  <Button type="submit" variant="contained" sx={{ alignSelf: 'flex-start' }} disabled={acting}>
+                    Xác nhận thực thu
+                  </Button>
+                  <Typography variant="caption" component="p">
+                    Kiểm tra trùng mã giao dịch, số tiền và tài khoản trước khi ghi sổ. Tiền chưa xác nhận không được cộng thực nhận.
+                  </Typography>
+                </Stack>
+              </CustomForm>
+            </SectionCard>
+          )}
 
           <SectionCard title="Lịch sử xử lý">
-            {history.length === 0 ? (
+            {income.history.length === 0 ? (
               <Typography variant="body2" color="text.secondary">Chưa có lịch sử.</Typography>
             ) : (
               <Stack spacing={2}>
-                {history.map((h) => (
-                  <Typography key={`${h.at}-${h.text}`} variant="body2" sx={{ color: h.muted ? colors.textSecondary : colors.text }}>
-                    {h.at} · {h.text}
-                  </Typography>
+                {income.history.map((h) => (
+                  <Box key={h.id}>
+                    <Typography variant="body2" sx={{ color: h.type === 'TAO' ? colors.textSecondary : colors.text }}>
+                      {formatDateTime(h.createdAt)} · {h.actorName ?? 'Hệ thống'}: {h.label}
+                      {h.amount ? ` ${formatMoney(h.amount)}` : ''}
+                      {h.version > 1 && ['GUI_LAI', 'DAT', 'BO_SUNG'].includes(h.type) ? ` (v${h.version})` : ''}
+                    </Typography>
+                    {h.note && (
+                      <Typography variant="caption" component="p" sx={{ whiteSpace: 'pre-line', mt: 0.25 }}>
+                        {h.note}
+                      </Typography>
+                    )}
+                  </Box>
                 ))}
               </Stack>
             )}
@@ -251,17 +382,39 @@ export default function IncomeDetailPage() {
       <ConfirmDialog
         open={Boolean(pending)}
         title="Xác nhận thực thu"
-        description="Sau khi xác nhận, số tiền được cộng vào thực nhận và ghi vào nhật ký."
+        description="Sau khi xác nhận, số tiền được cộng vào thực nhận và ghi vào lịch sử. Đợt thu đã xác nhận không sửa / xóa được."
         confirmLabel="Xác nhận"
+        loading={acting}
         onClose={() => setPending(null)}
         onConfirm={confirmReceipt}
       >
         {pending && (
           <Typography variant="body2">
-            <strong>{formatMoney(pending.amount)}</strong> · {pending.reference} · {formatDate(pending.date)}
+            <strong>{formatMoney(pending.amount)}</strong> · {pending.reference.trim().toUpperCase()} · {formatDate(pending.date)}
           </Typography>
         )}
       </ConfirmDialog>
+
+      <DecisionDialog
+        type={decision}
+        subject={`${income.code} · ${formatMoney(income.expectedAmount ?? 0)}`}
+        approveLabel="Đạt · Chuyển chờ thu"
+        description="Kết quả kiểm tra được lưu vào lịch sử khoản thu."
+        loading={acting}
+        onClose={() => setDecision(null)}
+        onConfirm={confirmDecision}
+      />
+
+      <ConfirmDialog
+        open={cancelOpen}
+        title="Hủy khoản thu"
+        description="Khoản thu bị hủy không được theo dõi phải thu nữa, chỉ giữ lại để tra cứu."
+        confirmLabel="Hủy khoản thu"
+        tone="danger"
+        loading={acting}
+        onClose={() => setCancelOpen(false)}
+        onConfirm={confirmCancel}
+      />
     </>
   )
 }

@@ -9,6 +9,9 @@ import departmentsReducer from './slices/departmentsSlice'
 import approvalsReducer from './slices/approvalsSlice'
 import paymentsReducer from './slices/paymentsSlice'
 import notificationsReducer from './slices/notificationsSlice'
+import incomesReducer from './slices/incomesSlice'
+import budgetsReducer from './slices/budgetsSlice'
+import dashboardReducer from './slices/dashboardSlice'
 
 const store = configureStore({
   reducer: {
@@ -22,6 +25,9 @@ const store = configureStore({
     approvals: approvalsReducer,
     payments: paymentsReducer,
     notifications: notificationsReducer,
+    incomes: incomesReducer,
+    budgets: budgetsReducer,
+    dashboard: dashboardReducer,
   },
 })
 

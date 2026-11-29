@@ -1,36 +1,21 @@
-import { useNavigate, useParams } from 'react-router'
+import { useParams } from 'react-router'
 import { useSelector } from 'react-redux'
-import Button from '@mui/material/Button'
-import { EmptyState } from '../../components'
-import { selectRole } from '../../store/slices/sessionSlice'
+import { selectPermissions } from '../../store/slices/sessionSlice'
+import { hasAnyPermission } from '../../constants/permissions'
+import { BUDGET_COMPANY_PERMS } from '../../utils/budget'
 import BudgetOverviewPage from './BudgetOverviewPage'
 import DepartmentBudgetPage from './DepartmentBudgetPage'
 
-// Phòng ban có dữ liệu chi tiết theo khoản mục (hiện chỉ Marketing).
-const DETAIL_DEPARTMENTS = ['marketing']
-
 /**
- * /budgets: kế toán, lãnh đạo, admin xem tổng quan toàn công ty (màn 17);
- * trưởng phòng, nhân viên xem ngân sách phòng mình (màn 19).
- * /budgets/:departmentId: chi tiết một phòng ban (màn 19).
+ * /budgets: người xem toàn công ty (kế toán, lãnh đạo, người thực chi) thấy tổng quan (màn 17);
+ * còn lại (trưởng phòng, nhân viên) thấy ngân sách phòng mình (màn 19).
+ * /budgets/:departmentId: chi tiết một phòng ban (màn 19) — server kiểm tra phạm vi xem.
  */
 export default function BudgetsPage() {
   const { departmentId } = useParams()
-  const navigate = useNavigate()
-  const role = useSelector(selectRole)
-  const companyWide = ['KE_TOAN', 'LANH_DAO', 'ADMIN'].includes(role)
+  const permissions = useSelector(selectPermissions)
+  const companyWide = hasAnyPermission(permissions, BUDGET_COMPANY_PERMS)
 
-  if (!departmentId) return companyWide ? <BudgetOverviewPage /> : <DepartmentBudgetPage />
-
-  if (!companyWide && departmentId !== 'marketing') return <EmptyState variant="no-permission" />
-  if (!DETAIL_DEPARTMENTS.includes(departmentId)) {
-    return (
-      <EmptyState
-        title="Chưa có chi tiết khoản mục"
-        description="Phòng ban này chưa có dữ liệu chi tiết theo khoản mục trong kỳ đang xem."
-        action={<Button variant="outlined" onClick={() => navigate('/budgets')}>Về tổng quan ngân sách</Button>}
-      />
-    )
-  }
-  return <DepartmentBudgetPage />
+  if (!departmentId && companyWide) return <BudgetOverviewPage />
+  return <DepartmentBudgetPage departmentId={departmentId ?? 'mine'} />
 }

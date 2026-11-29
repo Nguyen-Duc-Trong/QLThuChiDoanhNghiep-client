@@ -2,11 +2,11 @@ import Box from '@mui/material/Box'
 import IconButton from '@mui/material/IconButton'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
-import { Download, FileText } from 'lucide-react'
+import { Download, FileText, Trash2 } from 'lucide-react'
 import { colors } from '../../theme/tokens'
 
-/** Một chứng từ đính kèm: tên tệp, dung lượng · người tải · ngày, nút tải xuống. */
-export default function AttachmentItem({ name, meta, onDownload, sx }) {
+/** Một chứng từ đính kèm: tên tệp, dung lượng · người tải · ngày, nút tải xuống, nút xóa (khi truyền onRemove). */
+export default function AttachmentItem({ name, meta, onDownload, onRemove, removeDisabled = false, sx }) {
   return (
     <Stack
       direction="row"
@@ -23,6 +23,11 @@ export default function AttachmentItem({ name, meta, onDownload, sx }) {
       {onDownload && (
         <IconButton size="small" aria-label={`Tải ${name}`} onClick={onDownload} sx={{ color: colors.textSecondary }}>
           <Download size={16} />
+        </IconButton>
+      )}
+      {onRemove && (
+        <IconButton size="small" aria-label={`Xóa ${name}`} onClick={onRemove} disabled={removeDisabled} sx={{ color: colors.textSecondary }}>
+          <Trash2 size={16} />
         </IconButton>
       )}
     </Stack>
