@@ -21,6 +21,7 @@ import {
   SummaryBar,
   TOAST_OPTIONS,
   useToast,
+  ExpenseAttachmentsCard,
 } from '../components'
 import {
   cancelExpense,
@@ -188,6 +189,7 @@ export default function ExpenseDetailPage() {
               />
             </SectionCard>
           )}
+          {tab === 'profile' && <ExpenseAttachmentsCard expense={expense} />}
 
           {tab === 'history' && (
             <SectionCard title="Lịch sử xử lý" subtitle="Ai · lúc nào · hành động · lý do. Mỗi quyết định gắn với đúng phiên bản được xem xét.">

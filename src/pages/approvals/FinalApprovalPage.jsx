@@ -14,6 +14,7 @@ import {
   SectionCard,
   StatCard,
   StatGrid,
+  ExpenseAttachmentsCard,
 } from '../../components'
 import { buildExpenseTimeline } from '../../utils/approvalSteps'
 import { formatDate, formatDateTime, formatMoney, toMillions } from '../../utils/format'
@@ -94,6 +95,8 @@ export default function FinalApprovalPage({ request, queue }) {
               />
             </Box>
           </SectionCard>
+
+          <ExpenseAttachmentsCard expense={request} />
 
           <SectionCard title="Xác nhận hai cấp đã hoàn tất">
             <Stack spacing={2.5}>

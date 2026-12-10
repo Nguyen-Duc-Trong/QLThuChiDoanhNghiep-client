@@ -8,6 +8,7 @@ import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
 import {
   AppAlert,
+  AttachmentItem,
   BudgetCard,
   ChecklistCard,
   ConfirmDialog,
@@ -32,6 +33,7 @@ import {
 import {
   fetchExpenseDetail,
   fetchExpenseFormOptions,
+  removeExpenseAttachment,
   saveExpenseDraft,
   selectExpenseDetail,
   selectExpenseDetailError,
@@ -40,10 +42,18 @@ import {
   selectExpenseFormOptionsLoading,
   selectExpenseSaving,
   submitExpense,
+  uploadExpenseAttachments,
 } from '../store/slices/expensesSlice'
 import { formatDateTime, formatMoney } from '../utils/format'
 import { diffSnapshots, latestChangeRequest, snapshotText } from '../utils/approvalSteps'
 import validationResolver from '../utils/validationResolver'
+import {
+  EXPENSE_ATTACHMENT_KIND_LABEL,
+  EXPENSE_FILE_ACCEPT,
+  expenseFileError,
+  formatFileSize,
+  openExpenseAttachment,
+} from '../utils/expenseFiles'
 
 // Màn 09 · Tạo yêu cầu chi (/expenses/new). Dữ liệu chọn + ngân sách lấy từ GET /expenses/form-options.
 // Cùng màn này: /expenses/:mã/edit tiếp tục sửa bản nháp, /expenses/:mã/resubmit (màn 14) bổ sung hồ sơ
@@ -74,10 +84,10 @@ const INITIAL_FORM = {
 const today = () => new Date().toLocaleDateString('sv-SE')
 
 /**
- * editing: đang sửa hồ sơ đã lưu. Tệp đính kèm chưa được lưu lên server (chưa có module chứng từ)
- * nên khi sửa lại không bắt chọn lại tệp.
+ * savedDocuments / savedInvoices: số chứng từ / hóa đơn VAT đã tải lên server của hồ sơ đang sửa.
+ * Tệp mới chọn (form.documents / form.vatInvoices) được tải lên khi lưu nháp hoặc gửi.
  */
-function validate(form, { editing = false } = {}) {
+function validate(form, { savedDocuments = 0, savedInvoices = 0 } = {}) {
   const errors = {}
   if (!form.categoryId) errors.categoryId = 'Chọn loại chi.'
   if (!form.purpose?.trim()) errors.purpose = 'Nhập nội dung / mục đích chi.'
@@ -91,11 +101,13 @@ function validate(form, { editing = false } = {}) {
     if (!form.bank?.trim()) errors.bank = 'Nhập tên ngân hàng.'
     if (!/^\d{6,20}$/.test(form.accountNumber ?? '')) errors.accountNumber = 'Số tài khoản gồm 6–20 chữ số.'
   }
-  if (!editing) {
-    if (!form.documents?.length) errors.documents = 'Cần ít nhất một chứng từ (hợp đồng, báo giá...).'
-    if (!form.vatInvoices?.length && !form.note?.trim()) {
-      errors.vatInvoices = 'Thiếu hóa đơn VAT. Bổ sung tệp hoặc ghi lý do chưa có vào Ghi chú để được thẩm định.'
-    }
+  const documentError = (form.documents ?? []).map(expenseFileError).find(Boolean)
+  if (documentError) errors.documents = documentError
+  else if (!form.documents?.length && !savedDocuments) errors.documents = 'Cần ít nhất một chứng từ (hợp đồng, báo giá...).'
+  const invoiceError = (form.vatInvoices ?? []).map(expenseFileError).find(Boolean)
+  if (invoiceError) errors.vatInvoices = invoiceError
+  else if (!form.vatInvoices?.length && !savedInvoices && !form.note?.trim()) {
+    errors.vatInvoices = 'Thiếu hóa đơn VAT. Bổ sung tệp hoặc ghi lý do chưa có vào Ghi chú để được thẩm định.'
   }
   return errors
 }
@@ -161,14 +173,23 @@ export default function CreateExpensePage() {
   const changeRequest = resubmitting ? latestChangeRequest(existing) : null
   const previousVersion = existing?.versions?.at(-1) ?? null
 
-  const methods = useForm({ defaultValues: INITIAL_FORM, resolver: validationResolver(validate), context: { editing } })
+  const [saved, setSaved] = useState(null)
+  // Chứng từ đã lưu trên server: danh sách mới nhất trong store (sau tải lên / xóa) hoặc của bản vừa lưu
+  const storedAttachments =
+    (saved && loadedExpense?.id === saved.id ? loadedExpense.attachments : null) ?? saved?.attachments ?? existing?.attachments ?? []
+  const attachmentCounts = {
+    savedDocuments: storedAttachments.filter((a) => a.kind === 'CHUNG_TU').length,
+    savedInvoices: storedAttachments.filter((a) => a.kind === 'HOA_DON_VAT').length,
+  }
+  const methods = useForm({ defaultValues: INITIAL_FORM, resolver: validationResolver(validate), context: attachmentCounts })
   const { setValue, getValues } = methods
   const form = useWatch({ control: methods.control })
   const { isSubmitted } = methods.formState
   const [confirmOpen, setConfirmOpen] = useState(false)
   // Bản nháp đã lưu trên server (có id + mã CHI-...) và thời điểm lưu
-  const [saved, setSaved] = useState(null)
   const [savedAt, setSavedAt] = useState(null)
+  const [uploading, setUploading] = useState(false)
+  const [removingId, setRemovingId] = useState(null)
   // Hồ sơ đang sửa: bản vừa lưu ở màn này, hoặc hồ sơ tải từ URL
   const current = saved ?? existing
   const initializedFor = useRef(null)
@@ -214,25 +235,71 @@ export default function CreateExpensePage() {
   const noDepartment = !optionsLoading && !optionsError && !options.department
 
   // Tính lỗi trực tiếp từ giá trị đang nhập để cập nhật checklist ngay, không chờ bấm gửi.
-  const errors = validate(form, { editing })
+  const errors = validate(form, attachmentCounts)
   const hasErrors = Object.keys(errors).length > 0
   const withinBudget = !form.amount || !selectedLine || form.amount <= available
   const blocked = isSubmitted && (hasErrors || !withinBudget)
-  const busy = saving || optionsLoading || noDepartment
+  const busy = saving || uploading || optionsLoading || noDepartment
 
   const showError = (error, fallback) => showToast(errorMessage(error, fallback), 'error', TOAST_OPTIONS.fromError(error))
 
-  const saveDraft = async () => {
+  /** Lưu nháp rồi tải các tệp mới chọn lên (tối đa 5 tệp / lần). Trả về hồ sơ đã lưu kèm danh sách chứng từ. */
+  const persist = async () => {
+    const values = getValues()
+    const result = await dispatch(saveExpenseDraft({ id: current?.id, body: toBody(values) })).unwrap()
+    let attachments = storedAttachments
+    const groups = [
+      ['CHUNG_TU', 'documents'],
+      ['HOA_DON_VAT', 'vatInvoices'],
+    ]
+    setUploading(true)
     try {
-      const result = await dispatch(saveExpenseDraft({ id: current?.id, body: toBody(getValues()) })).unwrap()
+      for (const [kind, field] of groups) {
+        const files = (values[field] ?? []).map((f) => f.file).filter(Boolean)
+        for (let i = 0; i < files.length; i += 5) {
+          attachments = await dispatch(uploadExpenseAttachments({ id: result.id, kind, files: files.slice(i, i + 5) })).unwrap()
+        }
+        if (files.length) setValue(field, [])
+      }
+    } finally {
+      setUploading(false)
+      // Giữ lại hồ sơ đã có mã kể cả khi tải tệp lỗi, để lần sau cập nhật thay vì tạo mới
+      setSaved((prev) => ({ ...result, attachments: attachments ?? prev?.attachments ?? [] }))
+    }
+    return { ...result, attachments }
+  }
+
+  const saveDraft = async () => {
+    const fileError = [...(getValues('documents') ?? []), ...(getValues('vatInvoices') ?? [])].map(expenseFileError).find(Boolean)
+    if (fileError) {
+      showToast(fileError, 'error')
+      return
+    }
+    try {
+      const result = await persist()
       const time = new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
-      setSaved(result)
       setSavedAt(time)
       showToast(`Đã lưu nháp ${result.code} lúc ${time}`, 'info')
     } catch (error) {
       showError(error, 'Lưu nháp thất bại')
     }
   }
+
+  const removeAttachment = async (attachment) => {
+    setRemovingId(attachment.id)
+    try {
+      const attachments = await dispatch(removeExpenseAttachment({ id: current.id, attachmentId: attachment.id })).unwrap()
+      setSaved((prev) => ({ ...(prev ?? current), attachments }))
+      showToast(`Đã xóa ${attachment.fileName}`, 'info')
+    } catch (error) {
+      showError(error, 'Xóa chứng từ thất bại')
+    } finally {
+      setRemovingId(null)
+    }
+  }
+
+  const openAttachment = (attachment) =>
+    openExpenseAttachment(current.id, attachment.id).catch((error) => showError(error, 'Không mở được chứng từ'))
 
   const showBlocked = () => showToast('Chưa thể gửi: cần xử lý các mục được đánh dấu', 'error')
 
@@ -247,7 +314,9 @@ export default function CreateExpensePage() {
   const submit = async () => {
     setConfirmOpen(false)
     try {
-      const result = await dispatch(submitExpense({ id: current?.id, body: toBody(getValues()) })).unwrap()
+      // Lưu nháp + tải chứng từ trước, rồi mới gửi (server yêu cầu hồ sơ có chứng từ khi gửi)
+      const draft = await persist()
+      const result = await dispatch(submitExpense({ id: draft.id, body: toBody(getValues()) })).unwrap()
       const sentTo =
         result.status === 'CHO_KE_TOAN' ? 'chuyển thẳng kế toán (bạn là trưởng phòng, không có người duyệt thay)' : 'chuyển trưởng phòng'
       showToast(`${resubmitting ? `Đã gửi lại ${result.code} v${result.version}` : `Đã gửi ${result.code}`}, ${sentTo}`, 'success')
@@ -459,22 +528,37 @@ export default function CreateExpensePage() {
               </SectionCard>
             )}
 
-            <SectionCard title="Hóa đơn & tệp đính kèm">
+            <SectionCard title="Hóa đơn & tệp đính kèm" subtitle="PDF, JPG, PNG · Tối đa 10 MB / tệp · Tải lên khi lưu nháp hoặc gửi">
               <Stack spacing={2.5}>
                 <CustomFileUpload
                   name="documents"
                   label="Chứng từ bắt buộc"
                   required
-                  placeholder="Chọn hợp đồng, báo giá..."
-                  accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx"
+                  placeholder={attachmentCounts.savedDocuments ? '+ Thêm chứng từ' : 'Chọn hợp đồng, báo giá...'}
+                  accept={EXPENSE_FILE_ACCEPT}
                 />
                 <CustomFileUpload
                   name="vatInvoices"
                   label="Hóa đơn VAT"
                   placeholder="Chọn tệp hóa đơn"
                   buttonLabel="Tải hóa đơn"
-                  accept=".pdf,.xml,.jpg,.png"
+                  accept={EXPENSE_FILE_ACCEPT}
                 />
+                {storedAttachments.length > 0 && (
+                  <Stack spacing={1}>
+                    <Typography variant="caption" color="text.secondary">Đã lưu trên hệ thống</Typography>
+                    {storedAttachments.map((file) => (
+                      <AttachmentItem
+                        key={file.id}
+                        name={file.fileName}
+                        meta={`${EXPENSE_ATTACHMENT_KIND_LABEL[file.kind] ?? file.kind} · ${formatFileSize(file.size)} · ${file.uploadedByName ?? '—'} · ${formatDateTime(file.createdAt)}`}
+                        onDownload={() => openAttachment(file)}
+                        onRemove={() => removeAttachment(file)}
+                        removeDisabled={removingId === file.id || busy}
+                      />
+                    ))}
+                  </Stack>
+                )}
               </Stack>
             </SectionCard>
           </Stack>
@@ -525,11 +609,6 @@ export default function CreateExpensePage() {
               Đã lưu {current?.code} lúc {savedAt}.
             </AppAlert>
           )}
-          {editing && (
-            <AppAlert tone="info" title="Chứng từ đính kèm">
-              Hệ thống chưa lưu tệp đính kèm lên server, nên khi sửa lại hồ sơ không bắt buộc chọn lại tệp.
-            </AppAlert>
-          )}
         </Stack>
       </Box>
 
@@ -542,7 +621,7 @@ export default function CreateExpensePage() {
             : 'Sau khi gửi, hồ sơ bị khóa chỉnh sửa cho đến khi có yêu cầu bổ sung.'
         }
         confirmLabel={resubmitting ? 'Gửi lại' : 'Gửi yêu cầu'}
-        loading={saving}
+        loading={saving || uploading}
         onClose={() => setConfirmOpen(false)}
         onConfirm={submit}
       >

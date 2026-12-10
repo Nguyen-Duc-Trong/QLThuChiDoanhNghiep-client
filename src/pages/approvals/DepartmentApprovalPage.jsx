@@ -18,6 +18,7 @@ import {
   SearchInput,
   SectionCard,
   StatusBadge,
+  ExpenseAttachmentsCard,
 } from '../../components'
 import { colors, radius } from '../../theme/tokens'
 import { buildExpenseHistory } from '../../utils/approvalSteps'
@@ -161,6 +162,8 @@ export default function DepartmentApprovalPage({ queue, request, loading, onRelo
                 />
               </Box>
             </SectionCard>
+
+            <ExpenseAttachmentsCard expense={request} />
 
             {line && (
               <SectionCard title="Kiểm tra ngân sách">

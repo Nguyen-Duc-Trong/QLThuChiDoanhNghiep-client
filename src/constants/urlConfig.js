@@ -48,7 +48,8 @@ export const API_APPROVALS = `${APP_API_BASE}/approvals`
 export const API_PAYMENTS = `${APP_API_BASE}/payments`
 
 // Thông báo thời gian thực (server/src/notifications)
-// EventSource `${API_NOTIFICATIONS}/stream` (sự kiện `counts`: { approvals, payments }); GET `${API_NOTIFICATIONS}/counts`
+// EventSource `${API_NOTIFICATIONS}/stream` (sự kiện `counts`); GET `/counts`; GET danh sách (?filter=unread|due|action), `/summary`;
+// PATCH `/:id/read`, `/read-all`
 export const API_NOTIFICATIONS = `${APP_API_BASE}/notifications`
 
 // API khoản thu (server/src/incomes)
@@ -66,3 +67,7 @@ export const API_BUDGET_ALLOCATIONS = `${APP_API_BASE}/budget-allocations`
 
 // API tổng quan theo vai trò (server/src/dashboard): GET `${API_DASHBOARD}/employee|department|accountant|executive?month=YYYY-MM`
 export const API_DASHBOARD = `${APP_API_BASE}/dashboard`
+
+// Nhật ký hoạt động (server/src/activity-logs) — chỉ đọc
+// GET danh sách (?page&limit&actorId&module&action&from&to&search); GET `/options` giá trị bộ lọc; GET `/export` CSV
+export const API_ACTIVITY_LOGS = `${APP_API_BASE}/activity-logs`

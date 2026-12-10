@@ -70,8 +70,12 @@ export default function Topbar({
             {dateLabel}
           </Typography>
         )}
-        <IconButton aria-label="Thông báo" onClick={onNotificationsClick} sx={{ color: colors.textSecondary }}>
-          <Badge color="error" variant="dot" invisible={notificationCount === 0}>
+        <IconButton
+          aria-label={notificationCount ? `Thông báo (${notificationCount} chưa đọc)` : 'Thông báo'}
+          onClick={onNotificationsClick}
+          sx={{ color: colors.textSecondary }}
+        >
+          <Badge color="error" badgeContent={notificationCount} max={99} invisible={notificationCount === 0}>
             <Bell size={18} />
           </Badge>
         </IconButton>

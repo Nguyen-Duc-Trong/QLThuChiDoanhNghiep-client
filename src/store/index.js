@@ -12,6 +12,7 @@ import notificationsReducer from './slices/notificationsSlice'
 import incomesReducer from './slices/incomesSlice'
 import budgetsReducer from './slices/budgetsSlice'
 import dashboardReducer from './slices/dashboardSlice'
+import activityReducer from './slices/activitySlice'
 
 const store = configureStore({
   reducer: {
@@ -28,6 +29,7 @@ const store = configureStore({
     incomes: incomesReducer,
     budgets: budgetsReducer,
     dashboard: dashboardReducer,
+    activity: activityReducer,
   },
 })
 

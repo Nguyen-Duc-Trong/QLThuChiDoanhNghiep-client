@@ -24,6 +24,7 @@ import {
   SummaryBar,
   TOAST_OPTIONS,
   useToast,
+  ExpenseAttachmentsCard,
 } from '../../components'
 import { PERMS } from '../../constants/permissions'
 import usePermission from '../../hooks/usePermission'
@@ -254,6 +255,7 @@ function ExecutePaymentView({ request }) {
               />
             </SectionCard>
           )}
+          {tab === 'profile' && <ExpenseAttachmentsCard expense={request} />}
 
           {(tab === 'profile' || tab === 'history') && (
             <SectionCard title="Lịch sử xử lý" subtitle="Ai · lúc nào · hành động · lý do">

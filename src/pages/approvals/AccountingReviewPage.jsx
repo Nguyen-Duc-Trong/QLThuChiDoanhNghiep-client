@@ -16,6 +16,7 @@ import {
   PageHeader,
   SectionCard,
   SummaryBar,
+  ExpenseAttachmentsCard,
 } from '../../components'
 import { buildExpenseTimeline } from '../../utils/approvalSteps'
 import { formatDate, formatDateTime, formatMoney } from '../../utils/format'
@@ -101,6 +102,8 @@ export default function AccountingReviewPage({ request, queueSize }) {
                 ]}
               />
             </SectionCard>
+
+            <ExpenseAttachmentsCard expense={request} />
 
             <SectionCard
               title="Checklist thẩm định"

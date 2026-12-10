@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { useSelector } from 'react-redux'
+import { useDispatch, useSelector } from 'react-redux'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import Stack from '@mui/material/Stack'
@@ -16,113 +16,225 @@ import {
   FilterSelect,
   NotificationItem,
   PageHeader,
+  SearchInput,
   SectionCard,
   StateDiff,
   StatusBadge,
+  TablePaginationBar,
+  TOAST_OPTIONS,
   TwoLineText,
   useToast,
 } from '../components'
-import { ACTIVITY_LOG, NOTIFICATIONS } from '../mocks/admin'
+import activityLogsApi from '../services/activityLogsApi'
 import { selectCurrentUser } from '../store/slices/sessionSlice'
+import {
+  fetchActivityLogs,
+  fetchActivityOptions,
+  selectActivity,
+  setActivityQuery,
+  toActivityParams,
+} from '../store/slices/activitySlice'
+import {
+  fetchNotificationSummary,
+  fetchNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  selectNotificationInbox,
+  selectNotificationSummary,
+  selectUnreadNotificationCount,
+} from '../store/slices/notificationsSlice'
 import { tones } from '../theme/tokens'
+import { formatDateTime } from '../utils/format'
 
-// Màn 23 · Nhật ký hoạt động (bất biến) và trung tâm thông báo, hiển thị theo quyền.
-const toOptions = (all, values) => [{ value: '', label: all }, ...[...new Set(values)].map((v) => ({ value: v, label: v }))]
+// Màn 23 · Nhật ký hoạt động (bất biến) và trung tâm thông báo, dữ liệu theo phạm vi quyền (server quyết định).
+
 const PERIOD_OPTIONS = [
-  { value: '2026-10', label: 'Tháng 10/2026' },
-  { value: '2026-09', label: 'Tháng 9/2026' },
+  { value: '7d', label: '7 ngày gần nhất' },
+  { value: '30d', label: '30 ngày gần nhất' },
+  { value: 'month', label: 'Tháng này' },
+  { value: '', label: 'Toàn bộ thời gian' },
 ]
-// Mốc "7 ngày gần nhất" tính từ ngày dữ liệu mẫu 22/10/2026.
-const RECENT_FROM = '2026-10-16'
-const toIsoDate = (time) => time.slice(0, 10).split('/').reverse().join('-')
 
-const COUNTER_FILTERS = {
-  unread: (n) => !n.read,
-  due: (n) => n.kind === 'due' && !n.read,
-  action: (n) => n.kind === 'action' && !n.read,
+const isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+/** Khoảng ngày { from, to } của lựa chọn thời gian */
+function periodRange(period) {
+  const today = new Date()
+  if (period === '7d' || period === '30d') {
+    const from = new Date(today)
+    from.setDate(from.getDate() - (period === '7d' ? 6 : 29))
+    return { from: isoDate(from), to: '' }
+  }
+  if (period === 'month') return { from: isoDate(new Date(today.getFullYear(), today.getMonth(), 1)), to: '' }
+  return { from: '', to: '' }
+}
+
+const COUNTER_LABEL = { unread: 'Chưa đọc', due: 'Đến hạn', action: 'Cần xử lý' }
+
+/** Ảnh chụp trạng thái → props của StateDiff */
+function toDiff(log) {
+  if (!log?.after && !log?.before) return null
+  return {
+    before: { caption: 'TRƯỚC', rows: log.before?.rows?.length ? log.before.rows : ['Chưa có (hồ sơ mới tạo)'] },
+    after: { caption: `SAU · ${formatDateTime(log.createdAt)}`, rows: log.after?.rows?.length ? log.after.rows : ['Không còn dữ liệu'] },
+  }
 }
 
 export default function ActivityPage() {
   const navigate = useNavigate()
+  const dispatch = useDispatch()
   const showToast = useToast()
   const user = useSelector(selectCurrentUser)
+  const { items, total, query, options, loading } = useSelector(selectActivity)
+  const inbox = useSelector(selectNotificationInbox)
+  const summary = useSelector(selectNotificationSummary)
+  const unreadFromStream = useSelector(selectUnreadNotificationCount)
+
   const [tab, setTab] = useState('log')
-  const [person, setPerson] = useState('')
-  const [moduleFilter, setModuleFilter] = useState('')
-  const [action, setAction] = useState('')
-  const [period, setPeriod] = useState('2026-10')
-  const [recentOnly, setRecentOnly] = useState(true)
-  const [selectedId, setSelectedId] = useState(ACTIVITY_LOG.find((e) => e.diff)?.id)
-  const [notifications, setNotifications] = useState(NOTIFICATIONS)
+  const [period, setPeriod] = useState('7d')
+  const [search, setSearch] = useState(query.search)
+  const [selectedId, setSelectedId] = useState(null)
   const [counterFilter, setCounterFilter] = useState(null)
+  const [exporting, setExporting] = useState(false)
 
-  // Nhân viên chỉ thấy nhật ký của mình; trưởng phòng, kế toán, lãnh đạo, admin xem theo quyền (dữ liệu mẫu: toàn bộ).
-  const visibleLog = user.roleCode === 'NHAN_VIEN' ? ACTIVITY_LOG.filter((e) => e.actor === user.name) : ACTIVITY_LOG
-
-  const filteredLog = useMemo(
-    () =>
-      visibleLog.filter(
-        (e) =>
-          (!person || e.actor === person) &&
-          (!moduleFilter || e.module === moduleFilter) &&
-          (!action || e.action === action) &&
-          (!recentOnly || toIsoDate(e.time) >= RECENT_FROM),
-      ),
-    [visibleLog, person, moduleFilter, action, recentOnly],
+  const showError = useCallback(
+    (error, fallback) => showToast(error?.message || fallback, 'error', TOAST_OPTIONS.fromError(error)),
+    [showToast],
   )
 
-  const selected = filteredLog.find((e) => e.id === selectedId && e.diff) ?? filteredLog.find((e) => e.diff)
-  const unreadCount = notifications.filter(COUNTER_FILTERS.unread).length
-  const shownNotifications = counterFilter ? notifications.filter(COUNTER_FILTERS[counterFilter]) : notifications
+  // Bộ lọc thời gian → from / to
+  useEffect(() => {
+    dispatch(setActivityQuery(periodRange(period)))
+  }, [dispatch, period])
+
+  // Gõ tìm kiếm: chờ người dùng dừng gõ rồi mới lọc
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (search !== query.search) dispatch(setActivityQuery({ search }))
+    }, 350)
+    return () => clearTimeout(timer)
+  }, [dispatch, search, query.search])
+
+  useEffect(() => {
+    dispatch(fetchActivityOptions())
+  }, [dispatch])
+
+  useEffect(() => {
+    dispatch(fetchActivityLogs(query))
+      .unwrap()
+      .catch((error) => showError(error, 'Không tải được nhật ký hoạt động'))
+  }, [dispatch, query, showError])
+
+  // Thông báo: tải lại khi đổi nhóm lọc hoặc khi server báo số chưa đọc thay đổi (SSE)
+  useEffect(() => {
+    dispatch(fetchNotifications({ filter: counterFilter ?? '' }))
+    dispatch(fetchNotificationSummary())
+  }, [dispatch, counterFilter, unreadFromStream])
+
+  const actorOptions = useMemo(
+    () => [{ value: '', label: 'Tất cả người dùng' }, ...options.actors.map((a) => ({ value: a.id, label: a.name }))],
+    [options.actors],
+  )
+  const moduleOptions = useMemo(
+    () => [{ value: '', label: 'Tất cả module' }, ...options.modules.map((m) => ({ value: m, label: m }))],
+    [options.modules],
+  )
+  const actionOptions = useMemo(
+    () => [{ value: '', label: 'Hành động: Tất cả' }, ...options.actions.map((a) => ({ value: a, label: a }))],
+    [options.actions],
+  )
+
+  const selected = items.find((e) => e.id === selectedId && toDiff(e)) ?? items.find((e) => toDiff(e))
+  const selectedDiff = toDiff(selected)
 
   const openNotification = (notification) => {
-    setNotifications((prev) => prev.map((n) => (n.id === notification.id ? { ...n, read: true } : n)))
-    navigate(notification.path)
+    if (!notification.read) {
+      dispatch(markNotificationRead(notification.id))
+        .unwrap()
+        .catch((error) => showError(error, 'Không cập nhật được thông báo'))
+    }
+    if (notification.link) navigate(notification.link)
   }
 
-  const markAllRead = () => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
-    setCounterFilter(null)
-    showToast(`Đã đánh dấu ${unreadCount} thông báo là đã đọc`, 'success')
+  const markAllRead = async () => {
+    try {
+      const { updated } = await dispatch(markAllNotificationsRead()).unwrap()
+      setCounterFilter(null)
+      showToast(`Đã đánh dấu ${updated} thông báo là đã đọc`, 'success')
+    } catch (error) {
+      showError(error, 'Không cập nhật được thông báo')
+    }
+  }
+
+  const exportLog = async () => {
+    setExporting(true)
+    try {
+      const blob = await activityLogsApi.export(toActivityParams(query))
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `nhat-ky-hoat-dong-${isoDate(new Date())}.csv`
+      link.click()
+      setTimeout(() => URL.revokeObjectURL(url), 10_000)
+      showToast(`Đã xuất ${Math.min(total, 5000)} bản ghi nhật ký`, 'success')
+    } catch (error) {
+      showError(error, 'Xuất nhật ký thất bại')
+    } finally {
+      setExporting(false)
+    }
   }
 
   const toggleCounter = (key) => setCounterFilter((prev) => (prev === key ? null : key))
 
   const columns = [
-    { key: 'time', header: 'Thời gian', width: 150 },
-    { key: 'actor', header: 'Người thực hiện', width: 150, render: (e) => <TwoLineText primary={e.actor} secondary={e.actorRole} /> },
-    { key: 'module', header: 'Module / Đối tượng', width: 150, render: (e) => <TwoLineText primary={e.module} secondary={e.target} /> },
+    { key: 'time', header: 'Thời gian', width: 150, render: (e) => formatDateTime(e.createdAt) },
+    { key: 'actor', header: 'Người thực hiện', width: 160, render: (e) => <TwoLineText primary={e.actorName} secondary={e.actorRole ?? '—'} /> },
+    { key: 'module', header: 'Module / Đối tượng', width: 170, render: (e) => <TwoLineText primary={e.module} secondary={e.target ?? '—'} /> },
     {
       key: 'action',
-      header: 'Hành động / Lý do',
+      header: 'Hành động / Chi tiết',
       render: (e) => (
         <Box>
-          <Typography sx={{ fontSize: 13, fontWeight: 600, color: e.tone ? tones[e.tone].fg : undefined }}>{e.action}</Typography>
-          <Typography variant="caption" component="p">{e.detail}</Typography>
+          <Typography sx={{ fontSize: 13, fontWeight: 600, color: e.tone ? tones[e.tone]?.fg : undefined }}>{e.actionLabel}</Typography>
+          {e.detail && <Typography variant="caption" component="p">{e.detail}</Typography>}
         </Box>
       ),
     },
-    { key: 'status', header: 'Trạng thái', width: 120, render: (e) => <StatusBadge status={e.status} /> },
+    {
+      key: 'status',
+      header: 'Trạng thái',
+      width: 140,
+      render: (e) => (e.status ? <StatusBadge status={e.status} label={e.statusLabel ?? undefined} /> : <StatusBadge tone="success" label="Thành công" />),
+    },
   ]
 
   const notificationList = (
     <Stack spacing={1.5}>
-      {shownNotifications.length === 0 ? (
-        <EmptyState compact title="Không có thông báo" description="Không có thông báo nào trong nhóm này." />
+      {inbox.items.length === 0 ? (
+        <EmptyState
+          compact
+          title="Không có thông báo"
+          description={inbox.loading ? 'Đang tải...' : counterFilter ? 'Không có thông báo nào trong nhóm này.' : 'Bạn chưa có thông báo nào.'}
+        />
       ) : (
-        shownNotifications.map((n) => (
+        inbox.items.map((n) => (
           <NotificationItem
             key={n.id}
             tone={n.tone}
             category={n.category}
-            time={n.read && !n.path ? 'Đã đọc' : n.time}
+            time={formatDateTime(n.createdAt)}
             title={n.title}
             description={n.read ? undefined : n.description}
-            actionLabel={n.read ? undefined : n.actionLabel}
-            onAction={n.path ? () => openNotification(n) : undefined}
+            actionLabel={n.read ? undefined : (n.actionLabel ?? (n.link ? 'Xem' : undefined))}
+            onAction={() => openNotification(n)}
             read={n.read}
           />
         ))
+      )}
+      {inbox.total > inbox.items.length && (
+        <Typography variant="caption" color="text.secondary">
+          Đang hiển thị {inbox.items.length} / {inbox.total} thông báo mới nhất.
+        </Typography>
       )}
     </Stack>
   )
@@ -135,19 +247,19 @@ export default function ActivityPage() {
         description="Toàn bộ hoạt động hệ thống, trạng thái hồ sơ và cảnh báo theo quyền."
         actions={
           <>
-            <Button variant="outlined" startIcon={<Download size={16} />} onClick={() => showToast(`Đang xuất ${filteredLog.length} bản ghi nhật ký...`, 'info')}>
-              Xuất nhật ký
+            <Button variant="outlined" startIcon={<Download size={16} />} onClick={exportLog} disabled={exporting || total === 0}>
+              {exporting ? 'Đang xuất...' : 'Xuất nhật ký'}
             </Button>
-            <Button variant="contained" onClick={markAllRead} disabled={unreadCount === 0}>
+            <Button variant="contained" onClick={markAllRead} disabled={summary.unread === 0}>
               Đánh dấu tất cả đã đọc
             </Button>
           </>
         }
-        tags={<StatusBadge label={`${user.roleCode === 'NHAN_VIEN' ? 'Dữ liệu của bạn' : 'Toàn công ty'} · ${user.role}`} tone="primary" />}
+        tags={<StatusBadge label={`${options.companyWide ? 'Toàn công ty' : 'Dữ liệu trong phạm vi của bạn'} · ${user.role}`} tone="primary" />}
         toolbar={
           <>
-            <FilterSelect value={person} options={toOptions('Tất cả người dùng', visibleLog.map((e) => e.actor))} onChange={setPerson} />
-            <FilterSelect value={moduleFilter} options={toOptions('Tất cả module', visibleLog.map((e) => e.module))} onChange={setModuleFilter} />
+            <FilterSelect value={query.actorId} options={actorOptions} onChange={(actorId) => dispatch(setActivityQuery({ actorId }))} />
+            <FilterSelect value={query.module} options={moduleOptions} onChange={(module) => dispatch(setActivityQuery({ module }))} />
             <FilterSelect value={period} options={PERIOD_OPTIONS} onChange={setPeriod} icon={CalendarDays} />
           </>
         }
@@ -160,30 +272,43 @@ export default function ActivityPage() {
             onChange={setTab}
             tabs={[
               { value: 'log', label: 'Nhật ký hoạt động' },
-              { value: 'notifications', label: `Thông báo (${unreadCount} chưa đọc)` },
+              { value: 'notifications', label: `Thông báo (${summary.unread} chưa đọc)` },
             ]}
           />
 
           {tab === 'log' ? (
             <>
               <FilterBar sx={{ mb: 0 }}>
-                <FilterSelect value={action} options={toOptions('Hành động: Tất cả', visibleLog.map((e) => e.action))} onChange={setAction} />
-                <FilterChip label="7 ngày gần nhất" selected={recentOnly} onClick={() => setRecentOnly((v) => !v)} />
+                <SearchInput value={search} onChange={setSearch} placeholder="Tìm theo mã hồ sơ, người, nội dung" />
+                <FilterSelect value={query.action} options={actionOptions} onChange={(action) => dispatch(setActivityQuery({ action }))} />
               </FilterBar>
 
-              <SectionCard padding={0} contentSx={{ px: 1 }}>
+              <SectionCard padding={0} contentSx={{ px: 1, pb: 1 }}>
                 <DataTable
                   columns={columns}
-                  rows={filteredLog}
+                  rows={items}
+                  loading={loading}
                   onRowClick={(e) => setSelectedId(e.id)}
+                  getRowSx={(e) => (selected && e.id === selected.id ? { bgcolor: tones.primary.bg } : undefined)}
                   minWidth={820}
                   emptyState={<EmptyState compact variant="no-results" />}
                 />
+                <TablePaginationBar
+                  page={query.page}
+                  pageSize={query.limit}
+                  total={total}
+                  itemLabel="bản ghi"
+                  onPageChange={(page) => dispatch(setActivityQuery({ page }))}
+                  sx={{ px: 1.5, pb: 1 }}
+                />
               </SectionCard>
 
-              {selected && (
-                <SectionCard title="Xem trước trạng thái bất biến" action={<StatusBadge label={selected.target} tone="primary" />}>
-                  <StateDiff before={selected.diff.before} after={selected.diff.after} />
+              {selectedDiff && (
+                <SectionCard
+                  title="Xem trước trạng thái bất biến"
+                  action={<StatusBadge label={[selected.target, selected.actionLabel].filter(Boolean).join(' · ')} tone="primary" />}
+                >
+                  <StateDiff before={selectedDiff.before} after={selectedDiff.after} />
                   <Typography variant="caption" component="p" sx={{ mt: 2 }}>
                     Dữ liệu lịch sử bất biến sau khi ghi nhận. Không ai có thể xóa hoặc sửa nhật ký.
                   </Typography>
@@ -197,13 +322,11 @@ export default function ActivityPage() {
 
         <Stack spacing={2}>
           <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 1.5 }}>
-            <CounterTile value={unreadCount} label="Chưa đọc" tone="primary" onClick={() => toggleCounter('unread')} />
-            <CounterTile value={notifications.filter(COUNTER_FILTERS.due).length} label="Đến hạn" tone="warning" onClick={() => toggleCounter('due')} />
-            <CounterTile value={notifications.filter(COUNTER_FILTERS.action).length} label="Cần xử lý" tone="danger" onClick={() => toggleCounter('action')} />
+            <CounterTile value={summary.unread} label="Chưa đọc" tone="primary" onClick={() => toggleCounter('unread')} />
+            <CounterTile value={summary.due} label="Đến hạn" tone="warning" onClick={() => toggleCounter('due')} />
+            <CounterTile value={summary.action} label="Cần xử lý" tone="danger" onClick={() => toggleCounter('action')} />
           </Box>
-          {counterFilter && (
-            <FilterChip label={`Đang lọc: ${{ unread: 'Chưa đọc', due: 'Đến hạn', action: 'Cần xử lý' }[counterFilter]}`} selected onDelete={() => setCounterFilter(null)} />
-          )}
+          {counterFilter && <FilterChip label={`Đang lọc: ${COUNTER_LABEL[counterFilter]}`} selected onDelete={() => setCounterFilter(null)} />}
           {tab === 'log' && notificationList}
         </Stack>
       </Box>

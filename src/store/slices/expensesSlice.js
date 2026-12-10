@@ -24,6 +24,16 @@ export const submitExpense = createAsyncThunk(
   withApiError(async ({ id, body }) => (await (id ? expensesApi.submit(id, body) : expensesApi.createAndSubmit(body))).data),
 )
 
+/** Tải chứng từ lên hồ sơ (Nháp / Cần bổ sung). kind: CHUNG_TU | HOA_DON_VAT. Trả về danh sách chứng từ mới. */
+export const uploadExpenseAttachments = createAsyncThunk(
+  'expenses/uploadAttachments',
+  withApiError(async ({ id, kind, files }) => (await expensesApi.addAttachments(id, kind, files)).data),
+)
+export const removeExpenseAttachment = createAsyncThunk(
+  'expenses/removeAttachment',
+  withApiError(async ({ id, attachmentId }) => (await expensesApi.removeAttachment(id, attachmentId)).data),
+)
+
 /** Bỏ tham số rỗng để server không phải lọc */
 function toParams(query) {
   const params = { page: query.page, limit: query.limit }
@@ -103,6 +113,12 @@ const expensesSlice = createSlice({
       })
       .addCase(fetchMyExpenseStats.fulfilled, (state, action) => {
         state.stats = action.payload
+      })
+      .addCase(uploadExpenseAttachments.fulfilled, (state, action) => {
+        if (state.detail?.id === action.meta.arg.id) state.detail.attachments = action.payload ?? []
+      })
+      .addCase(removeExpenseAttachment.fulfilled, (state, action) => {
+        if (state.detail?.id === action.meta.arg.id) state.detail.attachments = action.payload ?? []
       })
       .addCase(fetchExpenseDetail.pending, (state, action) => {
         state.detailLoading = true

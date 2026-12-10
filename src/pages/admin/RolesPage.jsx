@@ -27,7 +27,7 @@ import {
   usePermission,
   useToast,
 } from '../../components'
-import { ROLE_SCOPES, SPEND_FLOW } from '../../mocks/admin'
+import { ROLE_SCOPES, SPEND_FLOW } from '../../constants/roles'
 import { PERMS } from '../../constants/permissions'
 import { fetchRoles, selectRoles, selectRolesError, selectRolesLoading, updateRolePermissions } from '../../store/slices/rolesSlice'
 import {

@@ -59,6 +59,7 @@ export { default as CounterTile } from './finance/CounterTile'
 export { default as StateDiff } from './finance/StateDiff'
 export { default as DecisionDialog } from './finance/DecisionDialog'
 export { default as TodoCard } from './finance/TodoCard'
+export { default as ExpenseAttachmentsCard } from './finance/ExpenseAttachmentsCard'
 
 // Filters
 export { default as SearchInput } from './filters/SearchInput'

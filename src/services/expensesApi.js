@@ -27,7 +27,8 @@ const expensesApi = {
   /**
    * GET /expenses/:idOrCode — nhận id hoặc mã CHI-YYYYMM-XXXX. Thêm so với Expense:
    * { requesterName, approvals: ApprovalRecord[], versions: [{ version, submittedAt, submittedByName, snapshot }],
-   *   workflow: { step, stepLabel, approverNames, blockedReason, canDecide, actingForName }, canEdit, canCancel }
+   *   workflow: { step, stepLabel, approverNames, blockedReason, canDecide, actingForName }, canEdit, canCancel,
+   *   attachments: [{ id, kind: 'CHUNG_TU'|'HOA_DON_VAT', fileName, mimeType, size, uploadedByName, createdAt }] }
    * ApprovalRecord: { id, version, step, stepLabel, decision: 'DUYET'|'BO_SUNG'|'TU_CHOI'|'BO_QUA', decisionLabel,
    *   actorName, onBehalfOfName, note, fields, checklist, createdAt }
    */
@@ -38,6 +39,21 @@ const expensesApi = {
   stats: () => axiosInstance.get(`${API_EXPENSES}/stats`),
   /** POST /expenses/:id/cancel — hủy hồ sơ Nháp / Cần bổ sung */
   cancel: (id) => axiosInstance.post(`${API_EXPENSES}/${encodeURIComponent(id)}/cancel`),
+  /**
+   * POST /expenses/:id/attachments — multipart: files (tối đa 5 / lần, PDF / JPG / PNG ≤ 10 MB), kind: CHUNG_TU | HOA_DON_VAT.
+   * Trả về danh sách chứng từ: [{ id, kind, fileName, mimeType, size, uploadedByName, createdAt }]
+   */
+  addAttachments: (id, kind, files) => {
+    const form = new FormData()
+    form.append('kind', kind)
+    files.forEach((file) => form.append('files', file))
+    return axiosInstance.post(`${API_EXPENSES}/${encodeURIComponent(id)}/attachments`, form, { timeout: 60000 })
+  },
+  removeAttachment: (id, attachmentId) =>
+    axiosInstance.delete(`${API_EXPENSES}/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`),
+  /** Nội dung file (Blob) */
+  attachment: (id, attachmentId) =>
+    axiosInstance.get(`${API_EXPENSES}/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`, { responseType: 'blob' }),
 }
 
 export default expensesApi
